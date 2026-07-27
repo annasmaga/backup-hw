@@ -1,0 +1,52 @@
+services:
+
+  # ---------- PostgreSQL: демонстрация pg_dump / pg_restore ----------
+  pg-backup-demo:
+    image: postgres:16
+    container_name: pg-backup-demo
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: shop
+    ports: ["5433:5432"]
+    # архив WAL — основа для восстановления на произвольный момент времени (PITR)
+    command: >
+      postgres
+      -c wal_level=replica
+      -c archive_mode=on
+      -c archive_command='test ! -f /backup/wal/%f && cp %p /backup/wal/%f'
+      -c shared_buffers=64MB
+    volumes:
+      - ./sql/pg-init.sql:/docker-entrypoint-initdb.d/pg-init.sql:ro
+      - ./backup:/backup
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # ---------- MySQL: демонстрация полного и инкрементного бэкапа ----------
+  mysql-backup-demo:
+    # именно -debian: в основном образе mysql:8.0 нет утилиты mysqlbinlog,
+    # без которой не сделать инкрементный бэкап и восстановление на момент времени
+    image: mysql:8.0-debian
+    container_name: mysql-backup-demo
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: shop
+    ports: ["3316:3306"]
+    # инкрементный бэкап в MySQL строится на бинарном логе, поэтому он включён
+    command: >
+      --server-id=21
+      --log-bin=mysql-bin
+      --binlog-format=ROW
+      --binlog-expire-logs-seconds=604800
+      --innodb-buffer-pool-size=64M
+      --performance-schema=OFF
+    volumes:
+      - ./sql/mysql-init.sql:/docker-entrypoint-initdb.d/mysql-init.sql:ro
+      - ./backup:/backup
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
